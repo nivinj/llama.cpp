@@ -5,17 +5,17 @@ on:
 
 jobs:
   cuda:
-    name: windows-cuda (13.4, x64)
+    name: windows-cuda (13.5, x64)
     runs-on: windows-2022
 
     steps:
       - name: Clone
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install Cuda Toolkit
         uses: ./.github/actions/windows-setup-cuda
         with:
-          cuda_version: '13.4'
+          cuda_version: '13.5'
           cuda_arch: 'x64'
 
       - name: Install Ninja
@@ -24,21 +24,27 @@ jobs:
       - name: Build
         shell: cmd
         run: |
+          nvcc --version
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
           cmake -S . -B build -G "Ninja Multi-Config" ^
             -DGGML_CUDA=ON ^
             -DCMAKE_CUDA_ARCHITECTURES=120 ^
+            -DGGML_NATIVE=OFF ^
+            -DGGML_AVX2=ON ^
+            -DGGML_FMA=ON ^
+            -DGGML_F16C=ON ^
+            -DGGML_CCACHE=OFF ^
             -DLLAMA_BUILD_BORINGSSL=ON
           set /A NINJA_JOBS=%NUMBER_OF_PROCESSORS%-1
-          cmake --build build --config Release -j %NINJA_JOBS%
+          cmake --build build --config Release -j %NINJA_JOBS% --target llama-server llama-cli llama-bench
 
       - name: Gather CUDA Runtime DLLs
         shell: pwsh
         run: |
-          $CUDA_PATH = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4"
-          Copy-Item "$CUDA_PATH\bin\cudart64_13*.dll" -Destination "build\bin\Release\"
-          Copy-Item "$CUDA_PATH\bin\cublas64_13*.dll" -Destination "build\bin\Release\"
-          Copy-Item "$CUDA_PATH\bin\cublasLt64_13*.dll" -Destination "build\bin\Release\"
+          $cudaRoot = if ($env:CUDA_PATH) { $env:CUDA_PATH } else { "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5" }
+          $dlls = Get-ChildItem -Path "$cudaRoot\bin" -Recurse -Include "cudart64_13*.dll","cublas64_13*.dll","cublasLt64_13*.dll"
+          if (-not $dlls) { throw "No CUDA 13 runtime DLLs found under $cudaRoot\bin" }
+          $dlls | Copy-Item -Destination "build\bin\Release\" -Force
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
